@@ -1,25 +1,23 @@
 mod compiler;
-mod backend;
-mod stdlib;
 
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "anaconda", version = "1.0.0")]
+#[command(name = "anaconda", version)]
 struct Cli {
     #[command(subcommand)]
-    command: Cmd,
+    command: Command,
 }
 
 #[derive(Subcommand)]
-enum Cmd {
+enum Command {
     Build {
         input: String,
         #[arg(short, long, default_value = "a.out")]
         output: String,
         #[arg(long, default_value = "linux-x64-glibc")]
         target: String,
-        #[arg(short = 'O', default_value = "2")]
+        #[arg(short = 'O', default_value_t = 2)]
         opt: u8,
     },
 }
@@ -27,12 +25,14 @@ enum Cmd {
 fn main() {
     let cli = Cli::parse();
 
-    match cli.command {
-        Cmd::Build { input, output, target, opt } => {
-            if let Err(e) = compiler::build(&input, &output, &target, opt) {
-                eprintln!("Anaconda: {e}");
-                std::process::exit(1);
-            }
+    let result = match cli.command {
+        Command::Build { input, output, target, opt } => {
+            compiler::build(&input, &output, &target, opt)
         }
+    };
+
+    if let Err(error) = result {
+        eprintln!("Anaconda error: {error}");
+        std::process::exit(1);
     }
 }
