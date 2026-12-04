@@ -1,0 +1,13 @@
+/target/
+*.ll
+*.o
+*.a
+*.so
+*.out
+*.elf
+*.tmp
+*.log
+Cargo.lock
+.idea/
+.vscode/
+.DS_Store

@@ -1,0 +1,5 @@
+impt std.io
+
+func main() -> i32:
+    prnt("Hello Anaconda")
+    ret 0
