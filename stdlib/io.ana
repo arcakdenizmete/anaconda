@@ -1,0 +1,5 @@
+impt std.sys
+
+func puts(message: str) -> isize {
+    ret write(1, message.ptr, message.len)
+}

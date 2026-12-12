@@ -1,7 +1,10 @@
 [package]
 name = "anaconda"
-version = "1.0.0"
-edition = "2024"
+version = "1.0.0-alpha.4"
+edition = "2021"
+
+[[bin]]
+name = "anaconda"
+path = "src/main.rs"
 
 [dependencies]
-clap = { version = "4", features = ["derive"] }

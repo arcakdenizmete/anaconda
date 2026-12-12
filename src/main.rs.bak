@@ -1,0 +1,37 @@
+mod runtime;
+mod compiler;
+mod backend;
+mod stdlib;
+
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "anaconda", version)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    Build {
+        input: String,
+        #[arg(short, long, default_value = "a.out")]
+        output: String,
+        #[arg(long, default_value = "linux-x64-glibc")]
+        target: String,
+        #[arg(short = 'O', default_value_t = 2)]
+        opt: u8,
+    },
+}
+
+fn main() {
+    match Cli::parse().command {
+        Command::Build { input, output, target, opt } => {
+            if let Err(e) = compiler::build(&input, &output, &target, opt) {
+                eprintln!("Anaconda: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+}

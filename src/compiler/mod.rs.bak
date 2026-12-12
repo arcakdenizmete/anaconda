@@ -1,0 +1,42 @@
+use std::{fs, path::Path, process::Command};
+
+pub fn build(input: &str, output: &str, target: &str, opt: u8) -> Result<(), String> {
+    if opt > 3 {
+        return Err("Optimization must be 0..3".into());
+    }
+
+    let triple = match target {
+        "linux-x64-glibc" => "x86_64-unknown-linux-gnu",
+        "linux-arm64-glibc" => "aarch64-unknown-linux-gnu",
+        "android-arm64-bionic" => "aarch64-linux-android",
+        "android-x64-bionic" => "x86_64-linux-android",
+        _ => return Err(format!("Unsupported target: {target}")),
+    };
+
+    let source = fs::read_to_string(input).map_err(|e| e.to_string())?;
+    let ir = crate::backend::compile(&source, triple)?;
+
+    let parent = Path::new(output).parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+
+    let temporary = format!("{output}.anaconda.ll");
+    fs::write(&temporary, ir).map_err(|e| e.to_string())?;
+
+    let result = Command::new("clang")
+        .arg("-x").arg("ir")
+        .arg(format!("--target={triple}"))
+        .arg(format!("-O{opt}"))
+        .arg(&temporary)
+        .arg("-o").arg(output)
+        .status()
+        .map_err(|e| e.to_string())?;
+
+    let _ = fs::remove_file(&temporary);
+
+    if !result.success() {
+        return Err(format!("Link failed for {target}. Check target sysroot and linker."));
+    }
+
+    println!("Generated: {output}");
+    Ok(())
+}

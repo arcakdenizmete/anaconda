@@ -1,0 +1,22 @@
+func add(a: i64, b: i64) -> i64
+    ret a + b
+
+func factorial(n: i64) -> i64
+    if n <= 1
+        ret 1
+    ret n * factorial(n - 1)
+
+struct Player
+    health: i64
+    speed: i64
+
+enum State
+    Idle
+    Running
+    Dead
+
+func main() -> i64
+    let result = add(10, 20)
+    prnt(result)
+    prnt(factorial(5))
+    ret 0

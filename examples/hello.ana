@@ -1,17 +1,4 @@
-func main()
-    let number = 42
-    cons message = "Hello Anaconda!"
-    prnt(message)
-
-    if number == 42
-        prnt("Correct!")
-    else
-        prnt("Wrong!")
-    end
-
-    loop 3
-        prnt("Loop")
-    end
-
+func main() -> i32 {
+    prnt("Hello from Anaconda Alpha.4!\n")
     ret 0
-end
+}

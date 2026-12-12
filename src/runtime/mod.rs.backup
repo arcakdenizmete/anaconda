@@ -1,0 +1,86 @@
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Type {
+    I8, I16, I32, I64, U8, U16, U32, U64,
+    F32, F64, Bool, Str, Unit,
+    Ptr(Box<Type>),
+    Ref(Box<Type>),
+    Array(Box<Type>, usize),
+    Generic(String, Vec<Type>),
+    Named(String),
+}
+
+impl Type {
+    pub fn llvm(&self) -> String {
+        match self {
+            Self::I8 | Self::U8 => "i8".into(),
+            Self::I16 | Self::U16 => "i16".into(),
+            Self::I32 | Self::U32 => "i32".into(),
+            Self::I64 | Self::U64 => "i64".into(),
+            Self::F32 => "float".into(),
+            Self::F64 => "double".into(),
+            Self::Bool => "i1".into(),
+            Self::Str | Self::Ptr(_) | Self::Ref(_) => "ptr".into(),
+            Self::Unit => "void".into(),
+            Self::Array(t, n) => format!("[{} x {}]", n, t.llvm()),
+            Self::Generic(name, args) =>
+                format!("{}<{}>", name, args.iter().map(Type::llvm).collect::<Vec<_>>().join(", ")),
+            Self::Named(name) => format!("%{}", name),
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct TypeRegistry {
+    pub structs: HashMap<String, Vec<(String, Type)>>,
+    pub enums: HashMap<String, Vec<(String, Vec<Type>)>>,
+    pub aliases: HashMap<String, Type>,
+}
+
+impl TypeRegistry {
+    pub fn add_struct(&mut self, name: String, fields: Vec<(String, Type)>) -> Result<(), String> {
+        if self.structs.contains_key(&name) || self.enums.contains_key(&name) {
+            return Err(format!("Type already declared: {name}"));
+        }
+        self.structs.insert(name, fields);
+        Ok(())
+    }
+
+    pub fn add_enum(&mut self, name: String, variants: Vec<(String, Vec<Type>)>) -> Result<(), String> {
+        if self.structs.contains_key(&name) || self.enums.contains_key(&name) {
+            return Err(format!("Type already declared: {name}"));
+        }
+        self.enums.insert(name, variants);
+        Ok(())
+    }
+
+    pub fn resolve(&self, ty: &Type) -> Result<Type, String> {
+        match ty {
+            Type::Named(n) => self.aliases.get(n).cloned().ok_or_else(|| format!("Unknown type: {n}")),
+            Type::Ptr(t) => Ok(Type::Ptr(Box::new(self.resolve(t)?))),
+            Type::Ref(t) => Ok(Type::Ref(Box::new(self.resolve(t)?))),
+            _ => Ok(ty.clone()),
+        }
+    }
+}
+
+pub fn validate_generic_parameters(params: &[String]) -> Result<(), String> {
+    let mut seen = std::collections::HashSet::new();
+    for p in params {
+        if p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(format!("Invalid generic parameter: {p}"));
+        }
+        if !seen.insert(p) {
+            return Err(format!("Duplicate generic parameter: {p}"));
+        }
+    }
+    Ok(())
+}
+
+pub fn mangle(name: &str, types: &[Type]) -> String {
+    if types.is_empty() {
+        return name.to_string();
+    }
+    format!("{}${}", name, types.iter().map(Type::llvm).collect::<Vec<_>>().join("$"))
+}

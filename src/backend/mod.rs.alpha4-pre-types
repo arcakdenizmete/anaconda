@@ -1,0 +1,487 @@
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Id(String), Num(i64), Str(String),
+    Plus, Minus, Star, Slash, Eq, EqEq, Ne, Lt, Gt,
+    Le, Ge, LParen, RParen, Comma, Colon, Arrow, Newline,
+}
+
+fn lex(src: &str) -> Result<Vec<Token>, String> {
+    let mut out = Vec::new();
+    let mut chars = src.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' | '\r' => {}
+            '\n' => out.push(Token::Newline),
+            '#' => while chars.next().is_some_and(|x| x != '\n') {},
+            '0'..='9' => {
+                let mut n = c.to_string();
+                while chars.peek().is_some_and(|x| x.is_ascii_digit()) {
+                    n.push(chars.next().unwrap());
+                }
+                out.push(Token::Num(n.parse().map_err(|_| "Integer overflow")?));
+            }
+            '"' => {
+                let mut s = String::new();
+                loop {
+                    match chars.next() {
+                        Some('"') => break,
+                        Some('\\') => match chars.next() {
+                            Some('n') => s.push('\n'),
+                            Some('t') => s.push('\t'),
+                            Some('"') => s.push('"'),
+                            Some('\\') => s.push('\\'),
+                            _ => return Err("Invalid string escape".into()),
+                        },
+                        Some(x) => s.push(x),
+                        None => return Err("Unterminated string".into()),
+                    }
+                }
+                out.push(Token::Str(s));
+            }
+            'a'..='z' | 'A'..='Z' | '_' => {
+                let mut s = c.to_string();
+                while chars.peek().is_some_and(|x| x.is_ascii_alphanumeric() || *x == '_') {
+                    s.push(chars.next().unwrap());
+                }
+                out.push(Token::Id(s));
+            }
+            '+' => out.push(Token::Plus),
+            '-' => {
+                if chars.peek() == Some(&'>') {
+                    chars.next();
+                    out.push(Token::Arrow);
+                } else { out.push(Token::Minus); }
+            }
+            '*' => out.push(Token::Star),
+            '/' => out.push(Token::Slash),
+            '(' => out.push(Token::LParen),
+            ')' => out.push(Token::RParen),
+            ',' => out.push(Token::Comma),
+            ':' => out.push(Token::Colon),
+            '=' => {
+                if chars.peek() == Some(&'=') {
+                    chars.next(); out.push(Token::EqEq);
+                } else { out.push(Token::Eq); }
+            }
+            '!' => {
+                if chars.peek() == Some(&'=') {
+                    chars.next(); out.push(Token::Ne);
+                } else { return Err("Unexpected !".into()); }
+            }
+            '<' => {
+                if chars.peek() == Some(&'=') {
+                    chars.next(); out.push(Token::Le);
+                } else { out.push(Token::Lt); }
+            }
+            '>' => {
+                if chars.peek() == Some(&'=') {
+                    chars.next(); out.push(Token::Ge);
+                } else { out.push(Token::Gt); }
+            }
+            _ => return Err(format!("Unexpected character: {c}")),
+        }
+    }
+    Ok(out)
+}
+
+#[derive(Clone)]
+enum Expr {
+    Int(i64), Str(String), Var(String),
+    Bin(Box<Expr>, String, Box<Expr>),
+    Call(String, Vec<Expr>),
+}
+
+#[derive(Clone)]
+enum Stmt {
+    Print(Expr), Let(String, Expr), Assign(String, Expr),
+    Ret(Expr), If(Expr, Vec<Stmt>, Vec<Stmt>),
+    Loop(Expr, Vec<Stmt>), While(Expr, Vec<Stmt>),
+    Break, Continue, Expr(Expr),
+}
+
+struct Function {
+    name: String,
+    params: Vec<String>,
+    body: Vec<Stmt>,
+}
+
+struct Parser {
+    t: Vec<Token>,
+    p: usize,
+}
+
+impl Parser {
+    fn peek(&self) -> Option<&Token> { self.t.get(self.p) }
+    fn take(&mut self) -> Option<Token> {
+        let x = self.t.get(self.p).cloned();
+        self.p += usize::from(x.is_some());
+        x
+    }
+    fn skip(&mut self) {
+        while self.peek() == Some(&Token::Newline) { self.take(); }
+    }
+    fn word(&mut self, w: &str) -> bool {
+        if self.peek() == Some(&Token::Id(w.into())) {
+            self.take(); true
+        } else { false }
+    }
+    fn expect(&mut self, t: Token) -> Result<(), String> {
+        if self.take() == Some(t.clone()) { Ok(()) }
+        else { Err(format!("Expected {t:?}")) }
+    }
+    fn expression(&mut self, min: u8) -> Result<Expr, String> {
+        let mut left = match self.take() {
+            Some(Token::Num(n)) => Expr::Int(n),
+            Some(Token::Str(s)) => Expr::Str(s),
+            Some(Token::Id(n)) => {
+                if self.peek() == Some(&Token::LParen) {
+                    self.take();
+                    let mut args = Vec::new();
+                    if self.peek() != Some(&Token::RParen) {
+                        loop {
+                            args.push(self.expression(0)?);
+                            if self.peek() != Some(&Token::Comma) { break; }
+                            self.take();
+                        }
+                    }
+                    self.expect(Token::RParen)?;
+                    Expr::Call(n, args)
+                } else { Expr::Var(n) }
+            }
+            Some(Token::LParen) => {
+                let e = self.expression(0)?;
+                self.expect(Token::RParen)?;
+                e
+            }
+            Some(Token::Minus) => Expr::Bin(
+                Box::new(Expr::Int(0)), "-".into(), Box::new(self.expression(7)?)
+            ),
+            x => return Err(format!("Expected expression, got {x:?}")),
+        };
+
+        loop {
+            let (op, prec) = match self.peek() {
+                Some(Token::EqEq) => ("==", 1),
+                Some(Token::Ne) => ("!=", 1),
+                Some(Token::Lt) => ("<", 1),
+                Some(Token::Gt) => (">", 1),
+                Some(Token::Le) => ("<=", 1),
+                Some(Token::Ge) => (">=", 1),
+                Some(Token::Plus) => ("+", 3),
+                Some(Token::Minus) => ("-", 3),
+                Some(Token::Star) => ("*", 5),
+                Some(Token::Slash) => ("/", 5),
+                _ => break,
+            };
+            if prec < min { break; }
+            self.take();
+            let right = self.expression(prec + 1)?;
+            left = Expr::Bin(Box::new(left), op.into(), Box::new(right));
+        }
+        Ok(left)
+    }
+
+    fn block(&mut self, stops: &[&str]) -> Result<Vec<Stmt>, String> {
+        let mut body = Vec::new();
+        loop {
+            self.skip();
+            if self.peek().is_none() { break; }
+            if let Some(Token::Id(w)) = self.peek() {
+                if stops.contains(&w.as_str()) { break; }
+            }
+
+            if self.word("prnt") {
+                self.expect(Token::LParen)?;
+                let e = self.expression(0)?;
+                self.expect(Token::RParen)?;
+                body.push(Stmt::Print(e));
+            } else if self.word("let") || self.word("cons") {
+                let name = match self.take() {
+                    Some(Token::Id(n)) => n,
+                    _ => return Err("Expected variable name".into()),
+                };
+                if self.peek() == Some(&Token::Colon) {
+                    self.take();
+                    self.take();
+                }
+                self.expect(Token::Eq)?;
+                body.push(Stmt::Let(name, self.expression(0)?));
+            } else if self.word("ret") {
+                body.push(Stmt::Ret(self.expression(0)?));
+            } else if self.word("if") {
+                let cond = self.expression(0)?;
+                let yes = self.block(&["else", "end"])?;
+                let no = if self.word("else") {
+                    self.block(&["end"])?
+                } else { Vec::new() };
+                if !self.word("end") { return Err("Missing end for if".into()); }
+                body.push(Stmt::If(cond, yes, no));
+            } else if self.word("loop") {
+                let count = self.expression(0)?;
+                let b = self.block(&["end"])?;
+                if !self.word("end") { return Err("Missing end for loop".into()); }
+                body.push(Stmt::Loop(count, b));
+            } else if self.word("whl") {
+                let cond = self.expression(0)?;
+                let b = self.block(&["end"])?;
+                if !self.word("end") { return Err("Missing end for whl".into()); }
+                body.push(Stmt::While(cond, b));
+            } else if self.word("brk") {
+                body.push(Stmt::Break);
+            } else if self.word("cnt") {
+                body.push(Stmt::Continue);
+            } else {
+                let e = self.expression(0)?;
+                if self.peek() == Some(&Token::Eq) {
+                    self.take();
+                    if let Expr::Var(n) = e {
+                        body.push(Stmt::Assign(n, self.expression(0)?));
+                    } else { return Err("Invalid assignment target".into()); }
+                } else { body.push(Stmt::Expr(e)); }
+            }
+
+            while self.peek() == Some(&Token::Newline) { self.take(); }
+        }
+        Ok(body)
+    }
+
+    fn program(&mut self) -> Result<Vec<Function>, String> {
+        let mut functions = Vec::new();
+        self.skip();
+        while self.peek().is_some() {
+            if !self.word("func") { return Err("Expected func".into()); }
+            let name = match self.take() {
+                Some(Token::Id(n)) => n,
+                _ => return Err("Expected function name".into()),
+            };
+            self.expect(Token::LParen)?;
+            let mut params = Vec::new();
+            if self.peek() != Some(&Token::RParen) {
+                loop {
+                    match self.take() {
+                        Some(Token::Id(n)) => params.push(n),
+                        _ => return Err("Expected parameter".into()),
+                    }
+                    if self.peek() != Some(&Token::Comma) { break; }
+                    self.take();
+                }
+            }
+            self.expect(Token::RParen)?;
+            if self.peek() == Some(&Token::Arrow) {
+                self.take();
+                self.take();
+            }
+            let body = self.block(&["end"])?;
+            if !self.word("end") { return Err(format!("Missing end for {name}")); }
+            functions.push(Function { name, params, body });
+            self.skip();
+        }
+        Ok(functions)
+    }
+}
+
+struct Code {
+    text: String,
+    strings: Vec<String>,
+    vars: HashMap<String, String>,
+    next: usize,
+    loops: usize,
+}
+
+impl Code {
+    fn new() -> Self {
+        Self { text: String::new(), strings: Vec::new(), vars: HashMap::new(), next: 0, loops: 0 }
+    }
+    fn temp(&mut self) -> String {
+        let x = format!("%v{}", self.next);
+        self.next += 1;
+        x
+    }
+    fn emit(&mut self, s: &str) { self.text.push_str(s); self.text.push('\n'); }
+
+    fn expr(&mut self, e: &Expr) -> Result<(String, bool), String> {
+        match e {
+            Expr::Int(n) => Ok((n.to_string(), false)),
+            Expr::Str(s) => {
+                let id = self.strings.len();
+                self.strings.push(s.clone());
+                let p = self.temp();
+                let n = s.len() + 1;
+                self.emit(&format!("{p} = getelementptr inbounds [{n} x i8], [{n} x i8]* @.s{id}, i64 0, i64 0"));
+                Ok((p, true))
+            }
+            Expr::Var(n) => self.vars.get(n).cloned()
+                .map(|v| (v, false)).ok_or_else(|| format!("Unknown variable: {n}")),
+            Expr::Bin(a, op, b) => {
+                let (x, _) = self.expr(a)?;
+                let (y, _) = self.expr(b)?;
+                let p = self.temp();
+                let inst = match op.as_str() {
+                    "+" => "add", "-" => "sub", "*" => "mul", "/" => "sdiv",
+                    "==" => "icmp eq", "!=" => "icmp ne", "<" => "icmp slt",
+                    ">" => "icmp sgt", "<=" => "icmp sle", ">=" => "icmp sge",
+                    _ => return Err("Unknown operator".into()),
+                };
+                self.emit(&format!("{p} = {inst} i64 {x}, {y}"));
+                Ok((p, false))
+            }
+            Expr::Call(n, args) if n == "abs" && args.len() == 1 => {
+                let (x, _) = self.expr(&args[0])?;
+                let p = self.temp();
+                self.emit(&format!("{p} = call i64 @anaconda_abs(i64 {x})"));
+                Ok((p, false))
+            }
+            Expr::Call(n, _) => Err(format!("Unknown function call: {n}")),
+        }
+    }
+
+    fn statements(&mut self, body: &[Stmt]) -> Result<(), String> {
+        for s in body {
+            match s {
+                Stmt::Print(e) => {
+                    let (v, is_str) = self.expr(e)?;
+                    if is_str {
+                        self.emit(&format!("call i32 @puts(i8* {v})"));
+                    } else {
+                        self.emit(&format!("call i32 (i8*, ...) @printf(i8* getelementptr inbounds ([5 x i8], [5 x i8]* @fmt, i64 0, i64 0), i64 {v})"));
+                    }
+                }
+                Stmt::Let(n, e) => {
+                    let (v, _) = self.expr(e)?;
+                    let p = self.temp();
+                    self.emit(&format!("{p} = alloca i64"));
+                    self.emit(&format!("store i64 {v}, i64* {p}"));
+                    self.vars.insert(n.clone(), p);
+                }
+                Stmt::Assign(n, e) => {
+                    let p = self.vars.get(n).cloned().ok_or_else(|| format!("Unknown variable: {n}"))?;
+                    let (v, _) = self.expr(e)?;
+                    self.emit(&format!("store i64 {v}, i64* {p}"));
+                }
+                Stmt::Ret(e) => {
+                    let (v, _) = self.expr(e)?;
+                    self.emit(&format!("ret i32 {v}"));
+                }
+                Stmt::If(c, yes, no) => {
+                    let (v, _) = self.expr(c)?;
+                    let cmp = self.temp();
+                    self.emit(&format!("{cmp} = icmp ne i64 {v}, 0"));
+                    let a = self.next + 1000;
+                    let b = self.next + 2000;
+                    let z = self.next + 3000;
+                    self.emit(&format!("br i1 {cmp}, label %if{a}, label %else{b}"));
+                    self.emit(&format!("if{a}:"));
+                    self.statements(yes)?;
+                    self.emit(&format!("br label %done{z}"));
+                    self.emit(&format!("else{b}:"));
+                    self.statements(no)?;
+                    self.emit(&format!("br label %done{z}"));
+                    self.emit(&format!("done{z}:"));
+                    self.next += 1;
+                }
+                Stmt::Loop(count, b) => {
+                    let (v, _) = self.expr(count)?;
+                    let id = self.next + 4000;
+                    let i = self.temp();
+                    self.emit(&format!("{i} = alloca i64"));
+                    self.emit(&format!("store i64 0, i64* {i}"));
+                    self.emit(&format!("br label %loop{id}"));
+                    self.emit(&format!("loop{id}:"));
+                    let cur = self.temp();
+                    self.emit(&format!("{cur} = load i64, i64* {i}"));
+                    let cmp = self.temp();
+                    self.emit(&format!("{cmp} = icmp slt i64 {cur}, {v}"));
+                    self.emit(&format!("br i1 {cmp}, label %body{id}, label %exit{id}"));
+                    self.emit(&format!("body{id}:"));
+                    self.loops += 1;
+                    self.statements(b)?;
+                    self.loops -= 1;
+                    let next = self.temp();
+                    self.emit(&format!("{next} = add i64 {cur}, 1"));
+                    self.emit(&format!("store i64 {next}, i64* {i}"));
+                    self.emit(&format!("br label %loop{id}"));
+                    self.emit(&format!("exit{id}:"));
+                    self.next += 1;
+                }
+                Stmt::While(c, b) => {
+                    let id = self.next + 5000;
+                    self.emit(&format!("br label %while{id}"));
+                    self.emit(&format!("while{id}:"));
+                    let (v, _) = self.expr(c)?;
+                    let cmp = self.temp();
+                    self.emit(&format!("{cmp} = icmp ne i64 {v}, 0"));
+                    self.emit(&format!("br i1 {cmp}, label %wbody{id}, label %wexit{id}"));
+                    self.emit(&format!("wbody{id}:"));
+                    self.loops += 1;
+                    self.statements(b)?;
+                    self.loops -= 1;
+                    self.emit(&format!("br label %while{id}"));
+                    self.emit(&format!("wexit{id}:"));
+                    self.next += 1;
+                }
+                Stmt::Break | Stmt::Continue => return Err("brk/cnt require loop-label support; not yet implemented".into()),
+                Stmt::Expr(e) => { self.expr(e)?; }
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn compile(source: &str, target: &str) -> Result<String, String> {
+    let tokens = lex(source)?;
+    let mut parser = Parser { t: tokens, p: 0 };
+    let functions = parser.program()?;
+
+    if !functions.iter().any(|f| f.name == "main") {
+        return Err("Missing func main()".into());
+    }
+
+    let mut code = Code::new();
+    let main = functions.iter().find(|f| f.name == "main").unwrap();
+
+    if !main.params.is_empty() {
+        return Err("main cannot have parameters".into());
+    }
+
+    code.statements(&main.body)?;
+
+    if !code.text.lines().any(|l| l.trim_start().starts_with("ret i32")) {
+        code.emit("ret i32 0");
+    }
+
+    let mut globals = String::new();
+    for (i, s) in code.strings.iter().enumerate() {
+        let escaped = s.bytes().map(|b| {
+            if (32..=126).contains(&b) && b != b'"' && b != b'\\' {
+                (b as char).to_string()
+            } else { format!("\\{b:02X}") }
+        }).collect::<String>();
+        globals.push_str(&format!(
+            "@.s{i} = private unnamed_addr constant [{} x i8] c\"{}\\00\"\n",
+            s.len() + 1, escaped
+        ));
+    }
+
+    Ok(format!(
+        "target triple = \"{target}\"\n\
+         @fmt = private unnamed_addr constant [5 x i8] c\"%ld\\0A\\00\"\n\
+         declare i32 @puts(i8*)\n\
+         declare i32 @printf(i8*, ...)\n\
+         define i64 @anaconda_abs(i64 %x) {{\n\
+         entry:\n\
+         %c = icmp slt i64 %x, 0\n\
+         %n = sub i64 0, %x\n\
+         %r = select i1 %c, i64 %n, i64 %x\n\
+         ret i64 %r\n\
+         }}\n\
+         {globals}\n\
+         define i32 @main() {{\n\
+         entry:\n\
+         {}\n\
+         }}\n",
+        code.text
+    ))
+}

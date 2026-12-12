@@ -1,0 +1,6 @@
+impt std.sys
+
+# File operations use openat rather than legacy open.
+func file_close(fd: i32) -> i32 {
+    ret close(fd)
+}

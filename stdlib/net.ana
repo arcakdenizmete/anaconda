@@ -1,0 +1,12 @@
+# accept4 is used on Linux and Android profiles.
+func socket(domain: i32, kind: i32, protocol: i32) -> i32 {
+    ret syscall(SYS_SOCKET, domain, kind, protocol)
+}
+
+func accept(server: i32, address: ptr, length: ptr) -> i32 {
+    ret syscall(SYS_ACCEPT4, server, address, length, 0)
+}
+
+func connect(fd: i32, address: ptr, length: i32) -> i32 {
+    ret syscall(SYS_CONNECT, fd, address, length)
+}

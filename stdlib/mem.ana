@@ -1,0 +1,7 @@
+func alloc(size: usize) -> ptr {
+    ret syscall(SYS_MMAP, 0, size, PROT_READ_WRITE, MAP_PRIVATE_ANONYMOUS, -1, 0)
+}
+
+func free(address: ptr, size: usize) -> i32 {
+    ret syscall(SYS_MUNMAP, address, size)
+}

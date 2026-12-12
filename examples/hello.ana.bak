@@ -1,0 +1,17 @@
+func main()
+    let number = 42
+    cons message = "Hello Anaconda!"
+    prnt(message)
+
+    if number == 42
+        prnt("Correct!")
+    else
+        prnt("Wrong!")
+    end
+
+    loop 3
+        prnt("Loop")
+    end
+
+    ret 0
+end

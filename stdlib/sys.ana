@@ -1,0 +1,17 @@
+# Direct Linux syscall API
+func write(fd: i32, buffer: ptr, count: usize) -> isize {
+    ret syscall(SYS_WRITE, fd, buffer, count)
+}
+
+func read(fd: i32, buffer: ptr, count: usize) -> isize {
+    ret syscall(SYS_READ, fd, buffer, count)
+}
+
+func close(fd: i32) -> i32 {
+    ret syscall(SYS_CLOSE, fd)
+}
+
+func exit(code: i32) -> void {
+    syscall(SYS_EXIT, code)
+    ret
+}
